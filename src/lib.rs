@@ -1,103 +1,89 @@
 pub use cipher;
-mod encdec;
 mod expand;
+
+use cipher::{
+    AlgorithmName, Block, BlockCipherDecClosure, BlockCipherDecrypt, BlockCipherEncClosure,
+    BlockCipherEncrypt, BlockSizeUser, InOut, Key, KeyInit, KeySizeUser,
+    array::{Array, ArraySize},
+    consts::{self, U4, U10, U16, U24, U32},
+};
+
+use crate::expand::Aes128RoundKeys;
 
 macro_rules! define_masked_aes_impl {
     (
         name = $name: ident,
         key_size = $key_size: ty,
-        key_ty = $key_ty: ty,
-        enxpand_key = $expand_key: expr,
-        encrypt = $encrypt: expr,
-        decrypt = $decrypt: expr,
+        nb_shares = $nb_shares: ty,
+        nb_rounds = $nb_rounds: ty,
+        // expand_key = $expand_key: expr,
 ) => {
-        #[derive(Clone)]
-        pub struct $name {
-            keys: $key_ty,
+        struct $name {
+            keys: $key_size,
         }
 
-        impl KeySizeUser for $name {
-            type KeySize = $key_size;
-        }
+        impl $name {
+            fn encrypt(keys: &Array<Block<Self>, $nb_rounds>, block: InOut<'_, '_, Block<Self>>) {
+                let b = block.clone_in();
+                let mut masked_b: Array<Block<Self>, $nb_shares> = Array::default();
+                $name::init_shares(b, &mut masked_b);
 
-        impl KeyInit for $name {
-            fn new(key: &Key<Self>) -> Self {}
+                $name::add_round_key(&keys[0], &mut masked_b);
+
+                let nb_rounds_usize = <$nb_rounds as ArraySize>::to_usize();
+                for key in &keys[1..nb_rounds_usize - 2] {
+                    $name::sub_bytes(&mut masked_b);
+                    $name::shift_rows(&mut masked_b);
+                    $name::mix_columns(&mut masked_b);
+                    $name::add_round_key(key, &mut masked_b);
+                }
+
+                $name::sub_bytes(&mut masked_b);
+                $name::shift_rows(&mut masked_b);
+                add_round_key(&keys[$nb_rounds_usize - 1], &mut masked_b);
+            }
+
+            fn decrypt(
+                keys: &Array<Block<Self>, $nb_rounds>,
+                block: InOut<'_, '_, Block<Self>>,
+                nb_shares: u64,
+            ) {
+            }
+
+            fn sub_bytes(block: &mut Array<Block<Self>, $nb_shares>) {}
+
+            fn inv_sub_bytes(block: &mut Array<Block<Self>, $nb_shares>) {}
+
+            fn shift_rows(block: &mut Array<Block<Self>, $nb_shares>) {}
+
+            fn inv_shift_rows(block: &mut Array<Block<Self>, $nb_shares>) {}
+
+            fn mix_columns(block: &mut Array<Block<Self>, $nb_shares>) {}
+
+            fn inv_mix_columns(block: &mut Array<Block<Self>, $nb_shares>) {}
+
+            fn add_round_key(key: &Block<Self>, block: &mut Array<Block<Self>, $nb_shares>) {}
+
+            fn init_shares(block: Block<Self>, masked_block: &mut Array<Block<Self>, $nb_shares>) {}
+
+            fn refresh_masks(block: &mut Array<Block<Self>, $nb_shares>) {}
+
+            fn multiplication(
+                a: &mut Array<Block<Self>, $nb_shares>,
+                b: &Array<Block<Self>, $nb_shares>,
+            ) {
+            }
         }
 
         impl BlockSizeUser for $name {
-            type BlockSize = $block_size;
+            type BlockSize = U16;
         }
-
-        impl ParBlockSizeUser for $name {
-            type ParBlockSize = U1;
-        }
-
-        // Share number store in an Array<u8, U8>
-        impl TweakSizeUser for Twi {
-            type TweakSize = U8;
-        }
-
-        impl TweakBlockCipherEncrypt for $name {
-            #[inline]
-            fn encrypt_with_backend(
-                &self,
-                f: impl TweakBlockCipherEncClosure<BlockSize = Self::BlockSize, TweakSize = Self::TweakSize>,
-            ) {
-                f.call(self)
-            }
-        }
-
-        impl TweakBlockCipherEncBackend for $name {
-            fn encrypt_block_inout(
-                    &self,
-                    tweak: &Tweak<Self>,
-                    block: InOut<'_, '_, Block<Self>>,
-                ) {
-                $encrypt(&self,.keys, block, u64::from_be_bytes(tweak))
-            }
-        }
-
-        impl TweakBlockCipherDecrypt for $name {
-            #[inline]
-            fn encrypt_with_backend(
-                &self,
-                f: impl TweakBlockCipherEncClosure<BlockSize = Self::BlockSize, TweakSize = Self::TweakSize>,
-            ) {
-                f.call(self)
-            }
-        }
-
-        impl BlockCipherDecBackend for $name {
-            fn decrypt_block_inout(
-                    &self,
-                    tweak: &Tweak<Self>,
-                    block: InOut<'_, '_, Block<Self>>,
-                ) {
-                $decrypt(&self,.keys, block, u64::from_be_bytes(tweak))
-            }
-        }
-
-        impl fmt::Debug for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> Result<(), fmt::Error> {
-                f.write_str(concat!(stringify!($name), " { .. }"))
-            }
-        }
-
-        impl AlgorithmName for $name {
-            fn write_alg_name(f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str(stringify!($name))
-            }
-        }
-
-        impl Drop for $name {
-            #[inline]
-            fn drop(&mut self) {
-                #[cfg(feature = "zeroize")]
-                self.k.zeroize();
-            }
-        }
-
-        #[cfg(feature = "zeroize")]
-        impl zeroize::ZeroizeOnDrop for $name_dec {}
     };
 }
+
+define_masked_aes_impl!(
+    name = Aes128_4Shares,
+    key_size = Aes128RoundKeys,
+    nb_shares = U4,
+    nb_rounds = U10,
+);
